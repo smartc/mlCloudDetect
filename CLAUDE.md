@@ -193,7 +193,6 @@ systemctl --user start mlCloudDetect
 journalctl --user -u mlCloudDetect -f
 ```
 
-## Future Enhancements (Planned)
+## Related Project
 
-- ASCOM Alpaca server for Switch and SafetyMonitor devices
-- Image sampling for model retraining
+The web UI and ASCOM Alpaca SafetyMonitor/Switch planned here were built in a separate rework, [CloudDetect](https://github.com/smartc/clouddetect). This repository stays the lightweight MQTT-only detector and holds the model training and auto-labelling tools (`train_model.py`, `tools/autolabel/`).
