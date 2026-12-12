@@ -34,7 +34,9 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, models, transforms
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedGroupKFold, train_test_split
+import datetime as dt
+import re
 
 
 class ModelWithSoftmax(nn.Module):
@@ -48,6 +50,15 @@ class ModelWithSoftmax(nn.Module):
         return torch.softmax(self.model(x), dim=1)
 
 
+def _capture_group(path: str) -> str | None:
+    """Day/night group key from a YYYYMMDD_HHMMSS (UTC) filename."""
+    m = re.search(r"(\d{8})_(\d{6})", Path(path).name)
+    if not m:
+        return None
+    t = dt.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+    return (t - dt.timedelta(hours=18)).strftime("%Y-%m-%d")
+
+
 def train(
     data_dir: str = "./images",
     model_out: str = "model.onnx",
@@ -58,6 +69,7 @@ def train(
     lr: float = 0.001,
     patience: int = 5,
     freeze: bool = True,
+    group_split: bool = True,
 ) -> None:
     """Train the model and export to ONNX.
 
@@ -105,11 +117,22 @@ def train(
         print("Error: Need at least 2 classes. Check your data directory structure.")
         sys.exit(1)
 
-    # Stratified split preserves class ratios in train/val sets
+    # Stratified split preserves class ratios in train/val sets. Captures minutes
+    # apart are near-duplicates, so by default whole days are held out together
+    # (grouped by the UTC timestamp in the filename, shifted 18 h so a night stays in one group).
     targets = [s[1] for s in full_dataset.samples]
-    train_idx, val_idx = train_test_split(
-        range(len(full_dataset)), test_size=0.2, stratify=targets, random_state=42,
-    )
+    groups = [_capture_group(p) for p, _ in full_dataset.samples]
+    if group_split and None not in groups:
+        sgkf = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
+        train_idx, val_idx = next(sgkf.split(range(len(targets)), targets, groups))
+        train_idx, val_idx = list(train_idx), list(val_idx)
+        print(f"Grouped split: {len(set(groups))} days, {len({groups[i] for i in val_idx})} held out")
+    else:
+        if group_split:
+            print("Some filenames have no YYYYMMDD_HHMMSS timestamp; using a random split")
+        train_idx, val_idx = train_test_split(
+            range(len(full_dataset)), test_size=0.2, stratify=targets, random_state=42,
+        )
 
     train_ds = Subset(datasets.ImageFolder(data_dir, transform=train_transform), train_idx)
     val_ds = Subset(datasets.ImageFolder(data_dir, transform=val_transform), val_idx)
@@ -202,7 +225,9 @@ def train(
         # Track best model
         if val_acc > best_acc:
             best_acc = val_acc
-            best_state = model.state_dict().copy()
+            # Clone the tensors: state_dict().copy() would keep references that
+            # later epochs keep updating, so the "best" model would be the last one.
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
             epochs_without_improvement = 0
             print(" *best*")
         else:
@@ -218,6 +243,11 @@ def train(
     if best_state is not None:
         model.load_state_dict(best_state)
     print(f"\nBest validation accuracy: {best_acc:.1f}%")
+
+    # Keep the trained weights even if the ONNX export below fails
+    checkpoint = str(Path(model_out).with_suffix(".pt"))
+    torch.save({"state_dict": model.state_dict(), "classes": class_names}, checkpoint)
+    print(f"Saved PyTorch checkpoint: {checkpoint}")
 
     # --- Export to ONNX ---
     # Wrap with softmax so ONNX model outputs probabilities (matching
@@ -284,6 +314,10 @@ def main() -> None:
         "--unfreeze", action="store_true",
         help="Train all layers instead of just classifier (use with >1000 images)",
     )
+    parser.add_argument(
+        "--random-split", action="store_true",
+        help="Random train/val split instead of holding out whole days",
+    )
     args = parser.parse_args()
 
     train(
@@ -295,6 +329,7 @@ def main() -> None:
         lr=args.lr,
         patience=args.patience,
         freeze=not args.unfreeze,
+        group_split=not args.random_split,
     )
 
 
