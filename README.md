@@ -1,5 +1,7 @@
 # mlCloudDetect
 
+> **Looking for a web UI or ASCOM Alpaca?** See **[CloudDetect](https://github.com/smartc/clouddetect)**, a ground-up rework of this project. It adds a web UI and an ASCOM Alpaca SafetyMonitor and Switch, and it can run on a different machine from the camera by fetching images over HTTP. It uses the same ONNX models and preprocessing, so models trained here work there. mlCloudDetect still works as a lightweight MQTT-only detector.
+
 ![Sample Allsky Image with Cloud Detection](./docs/sample.png)
 
 Cloud detection for observatory automation using machine learning. Analyzes allsky camera images to classify sky conditions as Clear or Cloudy, publishing results via MQTT for Home Assistant integration.
